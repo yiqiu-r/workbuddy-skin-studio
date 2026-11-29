@@ -54,11 +54,20 @@ export function buildSkinMenuScript({ entries, activeId, styleId, menuId, cssTem
   const root = document.createElement("div");
   root.id = data.menuId;
   root.style.cssText = "position:fixed;top:48px;right:16px;z-index:2147483000;font:500 13px/1.4 system-ui;user-select:none;";
+
+  // WorkBuddy 5.12 起顶部有 30px 自绘标题栏，且该区域是窗口拖拽区（app-region: drag），
+  // 按钮落入其中会收不到鼠标事件。把可放置区域的上界抬到标题栏底部之下。
+  const safeTop = () => {
+    const bar = document.getElementById("workbuddy-menubar-container");
+    const bottom = bar ? bar.getBoundingClientRect().bottom : 0;
+    return Math.max(8, Math.round(bottom) + 4);
+  };
+
   try {
     const savedPos = JSON.parse(localStorage.getItem("workbuddySkinMenuPos") || "null");
     if (savedPos && Number.isFinite(savedPos.left) && Number.isFinite(savedPos.top)) {
       root.style.left = Math.max(8, Math.min(window.innerWidth - 46, savedPos.left)) + "px";
-      root.style.top = Math.max(8, Math.min(window.innerHeight - 46, savedPos.top)) + "px";
+      root.style.top = Math.max(safeTop(), Math.min(window.innerHeight - 46, savedPos.top)) + "px";
       root.style.right = "auto";
     }
   } catch {}
@@ -383,12 +392,17 @@ export function buildSkinMenuScript({ entries, activeId, styleId, menuId, cssTem
     const origTop = rect.top;
 
     const onMove = (ev) => {
+      // 鼠标移出窗口后释放时收不到 mouseup，用按键状态兜底结束拖拽
+      if (ev.buttons === 0) { onUp(); return; }
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
-      if (!dragged && Math.hypot(dx, dy) > 4) dragged = true;
+      if (!dragged && Math.hypot(dx, dy) > 4) {
+        dragged = true;
+        panel.style.display = "none";
+      }
       if (!dragged) return;
       const nextLeft = Math.max(8, Math.min(window.innerWidth - 46, origLeft + dx));
-      const nextTop = Math.max(8, Math.min(window.innerHeight - 46, origTop + dy));
+      const nextTop = Math.max(safeTop(), Math.min(window.innerHeight - 46, origTop + dy));
       root.style.left = nextLeft + "px";
       root.style.top = nextTop + "px";
       root.style.right = "auto";
@@ -414,24 +428,41 @@ export function buildSkinMenuScript({ entries, activeId, styleId, menuId, cssTem
   button.onclick = (e) => {
     e.stopPropagation();
     if (suppressClick) return;
-    const isHidden = panel.style.display === "none";
-    if (isHidden) {
-      const rect = root.getBoundingClientRect();
-      panel.style.position = "absolute";
-      panel.style.top = "44px";
-      if (rect.left < window.innerWidth / 2) {
-        panel.style.left = "0";
-        panel.style.right = "auto";
-      } else {
-        panel.style.right = "0";
-        panel.style.left = "auto";
-      }
+    if (panel.style.display !== "none") {
+      panel.style.display = "none";
+      return;
     }
-    panel.style.display = isHidden ? "block" : "none";
+    const rect = root.getBoundingClientRect();
+    panel.style.position = "absolute";
+    panel.style.display = "block";
+    if (rect.left < window.innerWidth / 2) {
+      panel.style.left = "0";
+      panel.style.right = "auto";
+    } else {
+      panel.style.right = "0";
+      panel.style.left = "auto";
+    }
+    // 下方空间不足时向上翻转，避免面板伸出视口底部
+    const ph = panel.offsetHeight;
+    if (ph && rect.bottom + 8 + ph > window.innerHeight && rect.top - 8 - ph > 8) {
+      panel.style.top = "auto";
+      panel.style.bottom = "44px";
+    } else {
+      panel.style.top = "44px";
+      panel.style.bottom = "auto";
+    }
   };
-  document.addEventListener("click", (e) => {
+
+  // 重复注入时先解绑上一次的全局点击监听，避免监听随注入次数叠加
+  if (window.__wbSkinDocClick) document.removeEventListener("click", window.__wbSkinDocClick);
+  window.__wbSkinDocClick = (e) => {
+    if (!root.isConnected) {
+      document.removeEventListener("click", window.__wbSkinDocClick);
+      return;
+    }
     if (!root.contains(e.target)) panel.style.display = "none";
-  });
+  };
+  document.addEventListener("click", window.__wbSkinDocClick);
 
   root.append(button, panel);
   document.body.appendChild(root);
